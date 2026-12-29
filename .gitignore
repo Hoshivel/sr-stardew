@@ -1,0 +1,7 @@
+dist/
+bin/
+obj/
+node_modules/
+*.log
+*.user
+.vs/

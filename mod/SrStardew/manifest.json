@@ -1,0 +1,12 @@
+{
+  "Name": "Shattered Realms Arcade (碎界星盤)",
+  "Author": "Hoshivel",
+  "Version": "0.1.0",
+  "Description": "Adds a third arcade cabinet (Shattered Astrolabe 6x6 elemental chain game) to the Stardrop Saloon with F8 hotkey, Daily Luck seeding, 6 puzzles, and Endless Relic Draft.",
+  "UniqueID": "Hoshivel.SrStardew",
+  "EntryDll": "SrStardew.dll",
+  "MinimumApiVersion": "4.0.0",
+  "UpdateKeys": [
+    "GitHub:Hoshivel/sr-stardew"
+  ]
+}
