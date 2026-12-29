@@ -1,0 +1,34 @@
+<!--
+  Local build instructions (requires an installed Stardew Valley 1.6 + SMAPI 4.x):
+    dotnet build mod/SrStardew/SrStardew.csproj -c Release
+
+  Pathoschild.Stardew.ModBuildConfig automatically locates Stardew Valley and SMAPI DLLs
+  on your machine (or via -p:GamePath=/path/to/StardewValley). This project is intentionally
+  excluded from SrStardew.sln so CI builds and tests SrStardew.Core cleanly without game DLLs.
+-->
+<Project Sdk="Microsoft.NET.Sdk">
+
+  <PropertyGroup>
+    <TargetFramework>net6.0</TargetFramework>
+    <LangVersion>10.0</LangVersion>
+    <Nullable>enable</Nullable>
+    <ImplicitUsings>enable</ImplicitUsings>
+    <RootNamespace>SrStardew.Mod</RootNamespace>
+    <AssemblyName>SrStardew</AssemblyName>
+    <Version>0.1.0</Version>
+    <Deterministic>true</Deterministic>
+    <EnableHarmony>false</EnableHarmony>
+    <BundleExtraAssemblies></BundleExtraAssemblies>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <PackageReference Include="Pathoschild.Stardew.ModBuildConfig" Version="4.3.2" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <!-- Link Core source files directly to avoid NU1201 incompatibility between Stardew Valley 1.6's
+         net6.0 runtime and the net8.0 SrStardew.Core.csproj, keeping a single zero-dependency source of truth. -->
+    <Compile Include="..\..\src\SrStardew.Core\*.cs" LinkBase="Core" />
+  </ItemGroup>
+
+</Project>

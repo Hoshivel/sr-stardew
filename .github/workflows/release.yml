@@ -1,0 +1,72 @@
+name: Release
+
+on:
+  push:
+    tags: ["v*"]
+
+permissions:
+  contents: write
+
+jobs:
+  release:
+    name: Build & Publish Source Release
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      - name: Setup .NET 8
+        uses: actions/setup-dotnet@0f4a354dd5547a28c7853dbd95d5b67886e73 # v6.1.0
+        with:
+          dotnet-version: "8.0.x"
+
+      - name: Setup Node.js
+        uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: "22.23.4"
+
+      - name: Build SrStardew.Core and Tests
+        run: dotnet build SrStardew.sln --configuration Release
+
+      - name: Test SrStardew.Core
+        run: dotnet test SrStardew.sln --configuration Release --no-build --verbosity normal
+
+      - name: Check deterministic assets
+        run: node scripts/gen-assets.mjs --check
+
+      - name: Verify mod & package source bundle
+        run: node scripts/verify-mod.mjs
+
+      - name: Verify tag matches manifest version
+        env:
+          TAG: ${{ github.ref_name }}
+        run: |
+          set -euo pipefail
+          EXPECTED="${TAG#v}"
+          ACTUAL="$(node -p "JSON.parse(require('fs').readFileSync('mod/SrStardew/manifest.json','utf8')).Version")"
+          if [ "${EXPECTED}" != "${ACTUAL}" ]; then
+            echo "ERROR: Release tag '${TAG}' (version '${EXPECTED}') does not match manifest.json Version '${ACTUAL}'." >&2
+            exit 1
+          fi
+          echo "OK: Release tag '${TAG}' matches manifest.json Version '${ACTUAL}'."
+
+      - name: Publish GitHub Release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ github.ref_name }}
+        run: |
+          set -euo pipefail
+          NOTES="Source-only release bundle for \`Hoshivel/sr-stardew\` (${TAG}).
+
+          - \`SrStardew.Core\` (.NET 8, net6.0-compatible, zero dependencies) built and unit-tested cleanly.
+          - \`mod/SrStardew\` SMAPI 4.x / Stardew Valley 1.6 source verified structurally (manifest, 4-locale i18n parity, PNG integrity, URL allowlist, boundary scan).
+          - **Important:** The attached archive is **source-only** and does **not** include copyrighted Stardew Valley or SMAPI binaries. Compiling \`SrStardew.dll\` requires a local Stardew Valley 1.6 + SMAPI 4.x installation:
+
+          \`\`\`sh
+          dotnet build mod/SrStardew/SrStardew.csproj -c Release
+          \`\`\`"
+          if gh release view "${TAG}" >/dev/null 2>&1; then
+            gh release upload "${TAG}" dist/* --clobber
+          else
+            gh release create "${TAG}" dist/* --title "Shattered Realms Arcade ${TAG}" --notes "${NOTES}"
+          fi
