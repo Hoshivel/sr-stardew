@@ -1,3 +1,4 @@
+using System;
 using System.Collections.Generic;
 using SrStardew.Core;
 using Xunit;
@@ -7,10 +8,11 @@ namespace SrStardew.Core.Tests;
 public sealed class SrLinksTests
 {
     [Fact]
-    public void AllOfficialLinks_MatchExpectedUtmAndAreAllowed()
+    public void AllOfficialLinks_MatchExpectedUtmAndReturnCanonicalConstants()
     {
         Assert.Equal("https://demo.sr.hoshivel.com/?utm_source=sr_stardew&utm_medium=mod_about", SrLinks.DemoUrl);
         Assert.Equal("https://sr.hoshivel.com/?utm_source=sr_stardew&utm_medium=mod_about", SrLinks.WebsiteUrl);
+        Assert.Equal("https://hoshivel.com/?utm_source=sr_stardew&utm_medium=mod_about", SrLinks.HoshivelUrl);
         Assert.Equal("https://github.com/Hoshivel/sr-mc", SrLinks.SrMcUrl);
         Assert.Equal("https://github.com/Hoshivel/sr-mini", SrLinks.SrMiniUrl);
         Assert.Equal("https://github.com/Hoshivel/sr-wallpaper", SrLinks.SrWallpaperUrl);
@@ -18,10 +20,12 @@ public sealed class SrLinksTests
         Assert.Equal("https://github.com/Hoshivel/sr-stardew/issues", SrLinks.IssuesUrl);
 
         IReadOnlyList<SrLinkEntry> links = SrLinks.GetAllLinks();
-        Assert.Equal(7, links.Count);
+        Assert.Equal(8, links.Count);
         foreach (SrLinkEntry entry in links)
         {
             Assert.True(SrLinks.IsAllowedUrl(entry.Url), $"Official link rejected: {entry.Url}");
+            Assert.True(SrLinks.TryGetCanonicalUrl(entry.Url, out string canonical));
+            Assert.Equal(entry.Url, canonical);
             Assert.False(string.IsNullOrWhiteSpace(entry.Key));
             Assert.False(string.IsNullOrWhiteSpace(entry.LabelKey));
         }
@@ -42,12 +46,15 @@ public sealed class SrLinksTests
     [InlineData("https://github.com.evil.example/Hoshivel/sr-stardew")]
     [InlineData("https://sr.hoshivel.com/?utm_source=other&utm_medium=mod_about")]
     [InlineData("https://demo.sr.hoshivel.com/")]
+    [InlineData("https://hoshivel.com/")]
     [InlineData("javascript:alert(1)")]
     [InlineData("file:///etc/passwd")]
     [InlineData("https://github.com\\Hoshivel\\sr-stardew")]
     public void UntrustedOrMutatedUrls_AreRejected(string? candidate)
     {
         Assert.False(SrLinks.IsAllowedUrl(candidate));
+        Assert.False(SrLinks.TryGetCanonicalUrl(candidate, out string canonical));
+        Assert.Equal(string.Empty, canonical);
     }
 
     [Fact]

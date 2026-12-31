@@ -7,7 +7,7 @@ import { crc32, getExpectedAssets } from "./gen-assets.mjs";
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const ROOT = path.resolve(__dirname, "..");
-const VERSION = "0.1.0";
+const VERSION = "1.0.0";
 const DIST_DIR = path.join(ROOT, "dist");
 const BUNDLE_NAME = `sr-stardew-${VERSION}-source.zip`;
 
@@ -80,7 +80,25 @@ function checkAssets() {
   return expected.length;
 }
 
-function checkManifest() {
+function checkVersionsAndManifest() {
+  const pkgPath = path.join(ROOT, "package.json");
+  const pkg = JSON.parse(fs.readFileSync(pkgPath, "utf8"));
+  if (pkg.version !== VERSION) {
+    fail(`package.json version must equal '${VERSION}', got '${pkg.version}'.`);
+  }
+
+  for (const csprojRel of ["src/SrStardew.Core/SrStardew.Core.csproj", "mod/SrStardew/SrStardew.csproj"]) {
+    const csproj = fs.readFileSync(path.join(ROOT, csprojRel), "utf8");
+    if (!csproj.includes(`<Version>${VERSION}</Version>`)) {
+      fail(`${csprojRel} must specify <Version>${VERSION}</Version>.`);
+    }
+  }
+
+  const modCsproj = fs.readFileSync(path.join(ROOT, "mod/SrStardew/SrStardew.csproj"), "utf8");
+  if (!modCsproj.includes(`..\\..\\src\\SrStardew.Core\\**\\*.cs`)) {
+    fail("mod/SrStardew/SrStardew.csproj must recursively include ..\\..\\src\\SrStardew.Core\\**\\*.cs.");
+  }
+
   const manifestPath = path.join(ROOT, "mod", "SrStardew", "manifest.json");
   if (!fs.existsSync(manifestPath)) {
     fail("Missing mod/SrStardew/manifest.json.");
@@ -130,10 +148,20 @@ function findDuplicateJsonKeys(text) {
   return duplicates;
 }
 
+function extractTokens(str) {
+  const tokens = [];
+  const re = /\{\{([a-zA-Z0-9_.-]+)\}\}/g;
+  let m;
+  while ((m = re.exec(str)) !== null) {
+    tokens.push(m[1]);
+  }
+  return tokens.sort().join(",");
+}
+
 function checkI18n() {
   const locales = ["default.json", "zh.json", "zh-TW.json", "ja.json"];
   const dir = path.join(ROOT, "mod", "SrStardew", "i18n");
-  const maps = new Map();
+  const objects = new Map();
 
   for (const file of locales) {
     const full = path.join(dir, file);
@@ -160,24 +188,59 @@ function checkI18n() {
     for (const [k, v] of Object.entries(parsed)) {
       if (typeof v !== "string" || v.trim().length === 0) {
         fail(`i18n/${file} key '${k}' must be a non-empty string.`);
+        continue;
+      }
+      if (file === "default.json") {
+        for (let i = 0; i < v.length; i++) {
+          const code = v.charCodeAt(i);
+          if (code < 0x20 || code > 0x7e) {
+            fail(`i18n/default.json key '${k}' contains non-ASCII character U+${code.toString(16).toUpperCase()}.`);
+            break;
+          }
+        }
       }
     }
-    maps.set(file, new Set(Object.keys(parsed)));
+    objects.set(file, parsed);
   }
 
-  const base = maps.get("default.json");
+  const base = objects.get("default.json");
   if (!base) return 0;
+  const baseKeys = Object.keys(base);
 
-  for (const [file, keys] of maps.entries()) {
+  // Canonical World Tree product naming verification across locales.
+  if (base["exp.tree_heading"] !== "Shattered Realms Tree") {
+    fail("i18n/default.json exp.tree_heading must equal 'Shattered Realms Tree'.");
+  }
+  if (objects.get("zh-TW.json")?.["exp.tree_heading"] !== "碎界樹") {
+    fail("i18n/zh-TW.json exp.tree_heading must equal '碎界樹'.");
+  }
+  if (objects.get("zh.json")?.["exp.tree_heading"] !== "碎界树") {
+    fail("i18n/zh.json exp.tree_heading must equal '碎界树'.");
+  }
+  if (objects.get("ja.json")?.["exp.tree_heading"] !== "碎界樹") {
+    fail("i18n/ja.json exp.tree_heading must equal '碎界樹'.");
+  }
+
+  for (const [file, obj] of objects.entries()) {
     if (file === "default.json") continue;
-    for (const k of base) {
-      if (!keys.has(k)) fail(`i18n/${file} missing key '${k}'.`);
+    for (const k of baseKeys) {
+      if (!(k in obj)) {
+        fail(`i18n/${file} missing key '${k}'.`);
+      } else {
+        const expectedTokens = extractTokens(base[k]);
+        const actualTokens = extractTokens(obj[k]);
+        if (expectedTokens !== actualTokens) {
+          fail(`i18n/${file} key '${k}' token mismatch: expected [${expectedTokens}], got [${actualTokens}].`);
+        }
+      }
     }
-    for (const k of keys) {
-      if (!base.has(k)) fail(`i18n/${file} has extra key '${k}' not in default.json.`);
+    for (const k of Object.keys(obj)) {
+      if (!(k in base)) {
+        fail(`i18n/${file} has extra key '${k}' not in default.json.`);
+      }
     }
   }
-  return base.size;
+  return baseKeys.length;
 }
 
 function walkFiles(dir, out = []) {
@@ -216,10 +279,14 @@ function stripCSharpComments(source) {
     const ch = source[i];
     const next = source[i + 1];
 
-    // Verbatim string literal @"..." (preserving doubled quotes).
-    if (ch === "@" && next === "\"") {
-      out += "@\"";
-      i += 2;
+    const third = source[i + 2];
+    const isVerbatim = (ch === "@" && next === "\"")
+      || (ch === "@" && next === "$" && third === "\"")
+      || (ch === "$" && next === "@" && third === "\"");
+    if (isVerbatim) {
+      const prefixLen = ch === "@" && next === "\"" ? 2 : 3;
+      out += source.slice(i, i + prefixLen);
+      i += prefixLen;
       while (i < source.length) {
         if (source[i] === "\"" && source[i + 1] === "\"") {
           out += "\"\"";
@@ -235,7 +302,6 @@ function stripCSharpComments(source) {
       continue;
     }
 
-    // Standard string literal "...".
     if (ch === "\"") {
       out += "\"";
       i++;
@@ -254,7 +320,6 @@ function stripCSharpComments(source) {
       continue;
     }
 
-    // Character literal '...'.
     if (ch === "'") {
       out += "'";
       i++;
@@ -273,7 +338,6 @@ function stripCSharpComments(source) {
       continue;
     }
 
-    // Line comment //...
     if (ch === "/" && next === "/") {
       while (i < source.length && source[i] !== "\n") {
         i++;
@@ -281,7 +345,6 @@ function stripCSharpComments(source) {
       continue;
     }
 
-    // Block comment /*...*/
     if (ch === "/" && next === "*") {
       i += 2;
       while (i < source.length && !(source[i] === "*" && source[i + 1] === "/")) {
@@ -305,7 +368,6 @@ function findEnclosingBlockStart(code, pos) {
       depth++;
     } else if (code[i] === "{") {
       if (depth === 0) {
-        // Walk up one level if inside a nested try/if block so method-top guard is visible.
         depth = -1;
       } else if (depth === -1) {
         return i;
@@ -317,12 +379,54 @@ function findEnclosingBlockStart(code, pos) {
   return 0;
 }
 
+function checkNet6CoreCompatibility(allFiles) {
+  const coreFiles = allFiles.filter((f) => {
+    const rel = path.relative(ROOT, f).replace(/\\/g, "/");
+    return rel.startsWith("src/SrStardew.Core/") && rel.endsWith(".cs");
+  });
+
+  // Ban .NET 7/8-only BCL APIs so mod/SrStardew compiles cleanly on Stardew Valley 1.6 (net6.0).
+  const bannedPatterns = [
+    [/\.\s*Shuffle\s*\(/, "Random.Shuffle (.NET 8+)"],
+    [/\.\s*GetItems\s*\(/, "Random.GetItems (.NET 8+)"],
+    [/\bFrozenSet\b/, "FrozenSet (.NET 8+)"],
+    [/\bFrozenDictionary\b/, "FrozenDictionary (.NET 8+)"],
+    [/\bSearchValues\b/, "SearchValues (.NET 8+)"],
+    [/\bTimeProvider\b/, "TimeProvider (.NET 8+)"],
+    [/\.\s*Order\s*\(/, "Enumerable.Order (.NET 7+)"],
+    [/\.\s*OrderDescending\s*\(/, "Enumerable.OrderDescending (.NET 7+)"],
+    [/\bThrowIfNegative\b/, "ArgumentOutOfRangeException.ThrowIfNegative (.NET 8+)"],
+    [/\bThrowIfNullOrWhiteSpace\b/, "ArgumentException.ThrowIfNullOrWhiteSpace (.NET 8+)"],
+    [/\bThrowIfLessThan\b/, "ArgumentOutOfRangeException.ThrowIfLessThan (.NET 8+)"],
+    [/\bThrowIfGreaterThan\b/, "ArgumentOutOfRangeException.ThrowIfGreaterThan (.NET 8+)"],
+    [/\bStardewModdingAPI\b/, "SMAPI reference inside zero-dependency Core"],
+    [/\bMicrosoft\.Xna\b/, "MonoGame/XNA reference inside zero-dependency Core"],
+  ];
+
+  for (const file of coreFiles) {
+    const rel = path.relative(ROOT, file).replace(/\\/g, "/");
+    const codeOnly = stripCSharpComments(fs.readFileSync(file, "utf8"));
+    for (const [regex, desc] of bannedPatterns) {
+      if (regex.test(codeOnly)) {
+        fail(`${rel}: uses disallowed API for net6.0 zero-dependency Core: ${desc}.`);
+      }
+    }
+  }
+  return coreFiles.length;
+}
+
 function checkCSharpUrlHygiene(allFiles) {
   const csFiles = allFiles.filter((f) => f.endsWith(".cs"));
   const httpPattern = new RegExp("ht" + "tp://", "i");
   const jsScheme = new RegExp("java" + "script:", "i");
   const fileScheme = new RegExp("fi" + "le://", "i");
-  const processStartRegex = /\bProcess\s*\.\s*Start\b/g;
+  const processRegex = /\b(?:Process\s*\.\s*Start|ProcessStartInfo)\b/g;
+  const networkBanned = [
+    [/\bHttpClient\b/, "HttpClient (offline standalone mod forbids background HTTP calls)"],
+    [/\bWebClient\b/, "WebClient (offline standalone mod forbids background HTTP calls)"],
+    [/\bSystem\.Net\.Sockets\b/, "System.Net.Sockets"],
+    [/\bnew\s+Socket\b/, "raw Socket"],
+  ];
 
   for (const file of csFiles) {
     const rel = path.relative(ROOT, file).replace(/\\/g, "/");
@@ -331,13 +435,13 @@ function checkCSharpUrlHygiene(allFiles) {
     const codeOnly = stripCSharpComments(content);
 
     let match;
-    processStartRegex.lastIndex = 0;
-    while ((match = processStartRegex.exec(codeOnly)) !== null) {
+    processRegex.lastIndex = 0;
+    while ((match = processRegex.exec(codeOnly)) !== null) {
       const idx = match.index;
       const scopeStart = findEnclosingBlockStart(codeOnly, idx);
       const preceding = codeOnly.slice(Math.max(scopeStart, idx - 600), idx);
-      if (!/SrLinks\s*\.\s*IsAllowedUrl\s*\(/.test(preceding)) {
-        fail(`${rel}: Process.Start at offset ${idx} must be guarded by SrLinks.IsAllowedUrl(...) in the same method.`);
+      if (!/SrLinks\s*\.\s*(?:IsAllowedUrl|TryGetCanonicalUrl)\s*\(/.test(preceding)) {
+        fail(`${rel}: ${match[0]} at offset ${idx} must be guarded by SrLinks.TryGetCanonicalUrl or SrLinks.IsAllowedUrl in the same method.`);
       }
     }
 
@@ -345,9 +449,40 @@ function checkCSharpUrlHygiene(allFiles) {
       if (httpPattern.test(content)) fail(`${rel}: contains disallowed plaintext HTTP URL.`);
       if (jsScheme.test(content)) fail(`${rel}: contains disallowed script URL scheme.`);
       if (fileScheme.test(content)) fail(`${rel}: contains disallowed local file URL scheme.`);
+      for (const [regex, desc] of networkBanned) {
+        if (regex.test(codeOnly)) {
+          fail(`${rel}: contains disallowed network API: ${desc}.`);
+        }
+      }
     }
   }
   return csFiles.length;
+}
+
+function checkModI18nReferences(allFiles) {
+  const defaultPath = path.join(ROOT, "mod", "SrStardew", "i18n", "default.json");
+  if (!fs.existsSync(defaultPath)) return 0;
+  const i18n = JSON.parse(fs.readFileSync(defaultPath, "utf8"));
+  const targets = allFiles.filter((f) => {
+    const rel = path.relative(ROOT, f).replace(/\\/g, "/");
+    return (rel.startsWith("mod/") || rel.startsWith("src/")) && rel.endsWith(".cs");
+  });
+
+  let checkedRefs = 0;
+  const tCallRegex = /\b(?:T|Translation\s*\.\s*Get)\s*\(\s*"([a-z0-9_.-]+)"/g;
+  for (const file of targets) {
+    const rel = path.relative(ROOT, file).replace(/\\/g, "/");
+    const codeOnly = stripCSharpComments(fs.readFileSync(file, "utf8"));
+    let m;
+    tCallRegex.lastIndex = 0;
+    while ((m = tCallRegex.exec(codeOnly)) !== null) {
+      checkedRefs++;
+      if (!(m[1] in i18n)) {
+        fail(`${rel}: references missing i18n key '${m[1]}' not found in mod/SrStardew/i18n/default.json.`);
+      }
+    }
+  }
+  return checkedRefs;
 }
 
 function checkPublicRepoBoundaries(allFiles) {
@@ -355,10 +490,12 @@ function checkPublicRepoBoundaries(allFiles) {
   const forbiddenTokens = [
     ["gh" + "p_", "GitHub classic token prefix"],
     ["github_" + "pat_", "GitHub fine-grained token prefix"],
+    ["ses" + "sion_", "session token prefix"],
     ["AK" + "IA", "AWS access key prefix"],
     ["BEGIN " + "RSA PRIVATE KEY", "RSA private key header"],
     ["BEGIN " + "OPENSSH PRIVATE KEY", "OpenSSH private key header"],
     ["/ho" + "me/", "local Linux absolute home path"],
+    [".ge" + "mini", "local agent scratch directory path"],
     ["C:\\Us" + "ers\\", "local Windows user path"],
     ["work" + "space", "private hub repository name"],
     ["hoshi-" + "deploy", "private deploy repository name"],
@@ -371,8 +508,6 @@ function checkPublicRepoBoundaries(allFiles) {
     ["Shattered" + "Realms", "private main game repository identifier"],
   ];
 
-  // Note: 'ShatteredRealms' check applies strictly to GitHub repo URLs / paths to avoid flagging product title.
-  // Require all 4 octets for RFC1918 IPv4 addresses (avoids false hits like 10.0.1).
   const privateIpRegex = /\b(?:10(?:\.\d{1,3}){3}|192\.168\.\d{1,3}\.\d{1,3}|172\.(?:1[6-9]|2\d|3[01])\.\d{1,3}\.\d{1,3})\b/;
 
   let scanned = 0;
@@ -544,7 +679,7 @@ function packageSourceBundle() {
         if (lower.endsWith(".user") || lower.endsWith(".log")) {
           continue;
         }
-        if ([".dll", ".exe", ".pdb", ".so", ".dylib"].some((ext) => lower.endsWith(ext))) {
+        if ([".dll", ".exe", ".pdb", ".so", ".dylib", ".xnb", ".nupkg"].some((ext) => lower.endsWith(ext))) {
           fail(`Forbidden binary found in source tree: ${path.relative(ROOT, file)}`);
           continue;
         }
@@ -556,23 +691,38 @@ function packageSourceBundle() {
     }
   }
 
-  const zipBuf = buildZipBuffer(entries);
-  const verifiedCount = verifyZipRoundTrip(zipBuf);
-  const sha256 = crypto.createHash("sha256").update(zipBuf).digest("hex");
+  // Deterministic double-build verification: build archive twice and require byte identity.
+  const zipBuf1 = buildZipBuffer(entries);
+  const zipBuf2 = buildZipBuffer(entries);
+  if (!zipBuf1.equals(zipBuf2)) {
+    fail("Deterministic double-build check failed: ZIP outputs differed.");
+  }
 
+  const verifiedCount = verifyZipRoundTrip(zipBuf1);
+  const sha256 = crypto.createHash("sha256").update(zipBuf1).digest("hex");
+
+  // Clean stale bundle archives from dist/ before writing the v1.0.0 release bundle.
   fs.mkdirSync(DIST_DIR, { recursive: true });
-  fs.writeFileSync(path.join(DIST_DIR, BUNDLE_NAME), zipBuf);
+  for (const entry of fs.readdirSync(DIST_DIR, { withFileTypes: true })) {
+    if (entry.isFile() && (entry.name.endsWith(".zip") || entry.name === "SHA256SUMS.txt")) {
+      fs.unlinkSync(path.join(DIST_DIR, entry.name));
+    }
+  }
+
+  fs.writeFileSync(path.join(DIST_DIR, BUNDLE_NAME), zipBuf1);
   fs.writeFileSync(path.join(DIST_DIR, "SHA256SUMS.txt"), `${sha256}  ${BUNDLE_NAME}\n`, "utf8");
 
-  return { entryCount: verifiedCount, bytes: zipBuf.length, sha256 };
+  return { entryCount: verifiedCount, bytes: zipBuf1.length, sha256 };
 }
 
 function main() {
   const allFiles = walkFiles(ROOT);
   const assetCount = checkAssets();
-  const manifestFields = checkManifest();
+  const manifestFields = checkVersionsAndManifest();
   const i18nKeys = checkI18n();
+  const i18nRefs = checkModI18nReferences(allFiles);
   checkSolutionBoundary();
+  const coreFiles = checkNet6CoreCompatibility(allFiles);
   const csCount = checkCSharpUrlHygiene(allFiles);
   const scannedCount = checkPublicRepoBoundaries(allFiles);
 
@@ -589,11 +739,12 @@ function main() {
 
   console.log("VERIFICATION PASSED");
   console.log(`- Assets verified: ${assetCount}`);
-  console.log(`- Manifest fields verified: ${manifestFields}`);
-  console.log(`- i18n keys verified (4 locales exact parity): ${i18nKeys}`);
-  console.log(`- C# files URL-hygiene checked: ${csCount}`);
+  console.log(`- Manifest & version (${VERSION}) verified: ${manifestFields} fields`);
+  console.log(`- i18n keys verified (4 locales exact key + token + ASCII + naming parity): ${i18nKeys} (${i18nRefs} static C# refs verified)`);
+  console.log(`- Core net6.0 compatibility checked: ${coreFiles} files`);
+  console.log(`- C# files URL-hygiene & offline network checked: ${csCount}`);
   console.log(`- Files boundary-scanned: ${scannedCount}`);
-  console.log(`- Bundle: dist/${BUNDLE_NAME} (${bundle.entryCount} entries, ${bundle.bytes} bytes)`);
+  console.log(`- Deterministic double-build bundle: dist/${BUNDLE_NAME} (${bundle.entryCount} entries, ${bundle.bytes} bytes)`);
   console.log(`- SHA-256: ${bundle.sha256}`);
 }
 

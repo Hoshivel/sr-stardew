@@ -1,12 +1,13 @@
 {
   "name": "sr-stardew",
-  "version": "0.1.0",
+  "version": "1.0.0",
   "private": true,
   "type": "module",
-  "description": "Zero-dependency asset generator, verifier, and deterministic source packager for Hoshivel/sr-stardew.",
+  "description": "Zero-dependency asset generator, preview renderer, verifier, and deterministic source packager for Hoshivel/sr-stardew.",
   "scripts": {
     "assets": "node scripts/gen-assets.mjs",
     "assets:check": "node scripts/gen-assets.mjs --check",
+    "previews": "node scripts/render-previews.mjs",
     "verify": "node scripts/verify-mod.mjs",
     "test": "npm run assets:check && npm run verify"
   }

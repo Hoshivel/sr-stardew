@@ -1,8 +1,8 @@
 {
   "Name": "Shattered Realms Arcade (碎界星盤)",
   "Author": "Hoshivel",
-  "Version": "0.1.0",
-  "Description": "Adds a third arcade cabinet (Shattered Astrolabe 6x6 elemental chain game) to the Stardrop Saloon with F8 hotkey, Daily Luck seeding, 6 puzzles, and Endless Relic Draft.",
+  "Version": "1.0.0",
+  "Description": "Adds a gilded third CRT arcade cabinet (Shattered Astrolabe) to the Stardrop Saloon featuring a 5-Hero Tactical Expedition (24 upgradeable cards, 12 relics, 10-node Shattered Realms Tree constellation & Star Colossus Boss), 8 Par-scored Elemental Trials (24 stars), Daily-Luck & 4-Season Endless Leaderboard, and bespoke pixel art.",
   "UniqueID": "Hoshivel.SrStardew",
   "EntryDll": "SrStardew.dll",
   "MinimumApiVersion": "4.0.0",

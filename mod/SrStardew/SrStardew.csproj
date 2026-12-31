@@ -15,7 +15,7 @@
     <ImplicitUsings>enable</ImplicitUsings>
     <RootNamespace>SrStardew.Mod</RootNamespace>
     <AssemblyName>SrStardew</AssemblyName>
-    <Version>0.1.0</Version>
+    <Version>1.0.0</Version>
     <Deterministic>true</Deterministic>
     <EnableHarmony>false</EnableHarmony>
     <BundleExtraAssemblies></BundleExtraAssemblies>
@@ -26,9 +26,9 @@
   </ItemGroup>
 
   <ItemGroup>
-    <!-- Link Core source files directly to avoid NU1201 incompatibility between Stardew Valley 1.6's
-         net6.0 runtime and the net8.0 SrStardew.Core.csproj, keeping a single zero-dependency source of truth. -->
-    <Compile Include="..\..\src\SrStardew.Core\*.cs" LinkBase="Core" />
+    <!-- Link Core source files recursively while excluding build artifacts so Stardew Valley 1.6's
+         net6.0 runtime compiles the exact zero-dependency source of truth cleanly. -->
+    <Compile Include="..\..\src\SrStardew.Core\**\*.cs" Exclude="..\..\src\SrStardew.Core\bin\**;..\..\src\SrStardew.Core\obj\**" LinkBase="Core" />
   </ItemGroup>
 
 </Project>

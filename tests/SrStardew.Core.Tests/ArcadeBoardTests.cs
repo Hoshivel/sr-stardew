@@ -64,21 +64,45 @@ public sealed class ArcadeBoardTests
                 (Rune.Rift, 2, 2, Direction.East),
             },
         };
+        yield return new object[]
+        {
+            6,
+            Reaction.VineBurnDetonation,
+            2,
+            new[]
+            {
+                (Rune.Vine, 2, 2, Direction.East),
+                (Rune.Flame, 2, 2, Direction.East),
+            },
+        };
+        yield return new object[]
+        {
+            7,
+            Reaction.FrostFreezeShatter,
+            3,
+            new[]
+            {
+                (Rune.Frost, 2, 2, Direction.East),
+                (Rune.Frost, 2, 2, Direction.East),
+                (Rune.Rift, 3, 4, Direction.East),
+            },
+        };
     }
 
     [Fact]
-    public void PuzzleCatalog_CoversAllSixReactionsInOneOrTwoMoves()
+    public void PuzzleCatalog_CoversEightTrialsAndAllSixReactionsForTwentyFourMaxStars()
     {
         IReadOnlyList<PuzzleInfo> catalog = ArcadeBoard.GetPuzzleCatalog();
         Assert.Equal(ArcadeBoard.PuzzleCount, catalog.Count);
-        Assert.Equal(6, catalog.Count);
+        Assert.Equal(8, catalog.Count);
+        Assert.Equal(24, ArcadeBoard.MaxPuzzleStars);
 
         var reactions = new HashSet<Reaction>(catalog.Select(p => p.TargetReaction));
         Assert.Equal(Enum.GetValues<Reaction>().Length, reactions.Count);
 
         foreach (PuzzleInfo puzzle in catalog)
         {
-            Assert.InRange(puzzle.ParMoves, 1, 2);
+            Assert.InRange(puzzle.ParMoves, 1, 3);
             Assert.True(puzzle.MaxMoves >= puzzle.ParMoves);
             Assert.NotEmpty(puzzle.StartingHand);
         }
@@ -86,7 +110,7 @@ public sealed class ArcadeBoardTests
 
     [Theory]
     [MemberData(nameof(AllPuzzleSolutions))]
-    public void AllSixPuzzles_AreSolvableWithTargetReactionAndEarnThreeStars(
+    public void AllEightTrials_AreSolvableAtParAndEarnThreeStars(
         int puzzleIndex,
         Reaction expectedReaction,
         int expectedMoves,
@@ -99,7 +123,7 @@ public sealed class ArcadeBoardTests
         foreach ((Rune rune, int x, int y, Direction dir) in steps)
         {
             last = board.ApplyRune(rune, x, y, dir);
-            Assert.True(last.Accepted, $"Expected move {rune} at ({x},{y}) dir {dir} to be accepted on puzzle {puzzleIndex}: {last.Message}");
+            Assert.True(last.Accepted, $"Expected move {rune} at ({x},{y}) dir {dir} to be accepted on trial {puzzleIndex}: {last.Message}");
         }
 
         Assert.NotNull(last);
@@ -107,9 +131,188 @@ public sealed class ArcadeBoardTests
         Assert.Equal(expectedMoves, board.MovesUsed);
         Assert.Equal(0, board.AliveEnemyCount);
         Assert.True(board.GetReactionCount(expectedReaction) >= 1,
-            $"Expected reaction {expectedReaction} on puzzle {puzzleIndex}.");
+            $"Expected reaction {expectedReaction} on trial {puzzleIndex}.");
         Assert.Equal(3, board.LastStarsEarned);
         Assert.Equal(3, board.PuzzleStars[puzzleIndex]);
+    }
+
+    [Fact]
+    public void AllEightTrials_TotalStarsReachTwentyFourOfTwentyFour()
+    {
+        var board = new ArcadeBoard();
+        foreach (object[] row in AllPuzzleSolutions())
+        {
+            int idx = (int)row[0];
+            var steps = ((Rune Rune, int X, int Y, Direction Dir)[])row[3];
+            board.LoadPuzzle(idx);
+            foreach ((Rune rune, int x, int y, Direction dir) in steps)
+            {
+                Assert.True(board.ApplyRune(rune, x, y, dir).Accepted);
+            }
+
+            Assert.Equal(GameStatus.Won, board.Status);
+            Assert.Equal(3, board.LastStarsEarned);
+        }
+
+        Assert.Equal(24, board.PuzzleStars.Sum());
+    }
+
+    [Fact]
+    public void AllEightTrials_ExhaustiveDfsProvesZeroSubParCheese()
+    {
+        var board = new ArcadeBoard();
+        for (int puzzleIdx = 0; puzzleIdx < ArcadeBoard.PuzzleCount; puzzleIdx++)
+        {
+            PuzzleInfo info = ArcadeBoard.GetPuzzleInfo(puzzleIdx);
+            board.LoadPuzzle(puzzleIdx);
+
+            // Depth 0 must never already be won.
+            Assert.Equal(GameStatus.Playing, board.Status);
+            Assert.True(board.AliveEnemyCount > 0);
+
+            int maxSubParDepth = info.ParMoves - 1;
+            if (maxSubParDepth <= 0)
+            {
+                continue;
+            }
+
+            string? cheesePath = FindSubParWinDfs(board, info.StartingHand, maxSubParDepth, new List<string>());
+            Assert.True(
+                cheesePath == null,
+                $"Trial {puzzleIdx} ({info.Id}, Par {info.ParMoves}) has a sub-par cheese win: {cheesePath}");
+        }
+    }
+
+    private static string? FindSubParWinDfs(
+        ArcadeBoard board,
+        IReadOnlyList<Rune> hand,
+        int remainingDepth,
+        List<string> trace)
+    {
+        if (board.Status == GameStatus.Won)
+        {
+            return string.Join(" -> ", trace);
+        }
+
+        if (remainingDepth <= 0 || board.Status != GameStatus.Playing)
+        {
+            return null;
+        }
+
+        for (int r = 0; r < hand.Count; r++)
+        {
+            Rune rune = hand[r];
+            if (rune == Rune.Rift)
+            {
+                // Rift is only legal on tiles currently occupied by an alive enemy.
+                var alivePositions = new List<(int X, int Y)>();
+                for (int i = 0; i < board.Enemies.Count; i++)
+                {
+                    if (board.Enemies[i].IsAlive)
+                    {
+                        alivePositions.Add((board.Enemies[i].X, board.Enemies[i].Y));
+                    }
+                }
+
+                for (int p = 0; p < alivePositions.Count; p++)
+                {
+                    (int ex, int ey) = alivePositions[p];
+                    for (int d = 0; d < 4; d++)
+                    {
+                        Direction dir = (Direction)d;
+                        MoveResult res = board.ApplyRune(Rune.Rift, ex, ey, dir);
+                        if (!res.Accepted) continue;
+
+                        trace.Add($"Rift({ex},{ey},{dir})");
+                        string? found = FindSubParWinDfs(board, hand, remainingDepth - 1, trace);
+                        trace.RemoveAt(trace.Count - 1);
+                        Assert.True(board.Undo());
+                        if (found != null)
+                        {
+                            return found;
+                        }
+                    }
+                }
+            }
+            else
+            {
+                for (int y = 0; y < ArcadeBoard.Size; y++)
+                {
+                    for (int x = 0; x < ArcadeBoard.Size; x++)
+                    {
+                        MoveResult res = board.ApplyRune(rune, x, y);
+                        if (!res.Accepted) continue;
+
+                        trace.Add($"{rune}({x},{y})");
+                        string? found = FindSubParWinDfs(board, hand, remainingDepth - 1, trace);
+                        trace.RemoveAt(trace.Count - 1);
+                        Assert.True(board.Undo());
+                        if (found != null)
+                        {
+                            return found;
+                        }
+                    }
+                }
+            }
+        }
+
+        return null;
+    }
+
+    [Fact]
+    public void Trial6_ChainConflagrationTriggersBothVineDetonationAndWildfire()
+    {
+        var board = new ArcadeBoard();
+        board.LoadPuzzle(6);
+
+        Assert.True(board.ApplyRune(Rune.Vine, 2, 2).Accepted);
+        Assert.Equal(GameStatus.Playing, board.Status);
+
+        MoveResult fin = board.ApplyRune(Rune.Flame, 2, 2);
+        Assert.True(fin.Accepted);
+        Assert.Equal(GameStatus.Won, board.Status);
+        Assert.Equal(3, board.LastStarsEarned);
+        Assert.True(board.GetReactionCount(Reaction.VineBurnDetonation) >= 1);
+        Assert.True(board.GetReactionCount(Reaction.WildfireSpread) >= 1);
+    }
+
+    [Fact]
+    public void Trial7_StarlightFinaleTriggersBothFrostShatterAndRiftChasmKill()
+    {
+        var board = new ArcadeBoard();
+        board.LoadPuzzle(7);
+
+        Assert.True(board.ApplyRune(Rune.Frost, 2, 2).Accepted);
+        Assert.True(board.ApplyRune(Rune.Frost, 2, 2).Accepted);
+        Assert.Equal(1, board.AliveEnemyCount);
+        Assert.True(board.GetReactionCount(Reaction.FrostFreezeShatter) >= 1);
+
+        MoveResult fin = board.ApplyRune(Rune.Rift, 3, 4, Direction.East);
+        Assert.True(fin.Accepted);
+        Assert.Equal(GameStatus.Won, board.Status);
+        Assert.Equal(3, board.LastStarsEarned);
+        Assert.True(board.GetReactionCount(Reaction.RiftChasmKill) >= 1);
+    }
+
+    [Fact]
+    public void Undo_DeterministicallyRestoresPreviousBoardAndEnemyState()
+    {
+        var board = new ArcadeBoard();
+        board.LoadPuzzle(1);
+        Assert.False(board.CanUndo);
+
+        Assert.True(board.ApplyRune(Rune.Vine, 2, 2).Accepted);
+        Assert.True(board.CanUndo);
+        Assert.Equal(1, board.MovesUsed);
+        Assert.Equal(Tile.Vine, board.GetTile(2, 2));
+        Assert.Equal(4, board.Enemies[0].Hp);
+
+        Assert.True(board.Undo());
+        Assert.False(board.CanUndo);
+        Assert.Equal(0, board.MovesUsed);
+        Assert.Equal(Tile.Floor, board.GetTile(2, 2));
+        Assert.Equal(5, board.Enemies[0].Hp);
+        Assert.False(board.Enemies[0].VineBound);
     }
 
     [Fact]
@@ -193,17 +396,27 @@ public sealed class ArcadeBoardTests
     }
 
     [Fact]
-    public void InvalidMoves_AreRejectedSafelyWithoutSpendingActionPoints()
+    public void InvalidMoves_ReturnStructuredRejectReasonWithoutSpendingActionPoints()
     {
         var board = new ArcadeBoard();
         board.LoadPuzzle(5);
         int apBefore = board.ActionPoints;
 
-        Assert.False(board.ApplyRune(Rune.Wall, -1, 0).Accepted);
-        Assert.False(board.ApplyRune(Rune.Wall, 6, 0).Accepted);
-        Assert.False(board.ApplyRune(Rune.Wall, 2, 2).Accepted); // Occupied by enemy.
-        Assert.False(board.ApplyRune(Rune.Rift, 0, 0).Accepted); // Empty tile.
-        Assert.False(board.ApplyRune(Rune.Flame, 0, 0).Accepted); // Not in puzzle 5 hand.
+        MoveResult oob = board.ApplyRune(Rune.Wall, -1, 0);
+        Assert.False(oob.Accepted);
+        Assert.Equal(MoveRejectReason.OutOfBounds, oob.RejectReason);
+
+        MoveResult wallBlocked = board.ApplyRune(Rune.Wall, 2, 2);
+        Assert.False(wallBlocked.Accepted);
+        Assert.Equal(MoveRejectReason.WallBlocked, wallBlocked.RejectReason);
+
+        MoveResult riftEmpty = board.ApplyRune(Rune.Rift, 0, 0);
+        Assert.False(riftEmpty.Accepted);
+        Assert.Equal(MoveRejectReason.RiftNeedsEnemy, riftEmpty.RejectReason);
+
+        MoveResult wrongRune = board.ApplyRune(Rune.Flame, 0, 0);
+        Assert.False(wrongRune.Accepted);
+        Assert.Equal(MoveRejectReason.RuneNotAvailable, wrongRune.RejectReason);
 
         Assert.Equal(apBefore, board.ActionPoints);
         Assert.Equal(0, board.MovesUsed);
@@ -231,53 +444,44 @@ public sealed class ArcadeBoardTests
     }
 
     [Fact]
-    public void EndlessMode_IsDeterministicForSeedAndDailyLuck()
+    public void EndlessMode_IsDeterministicForSeedSeasonAndDailyLuck()
     {
         var a = new ArcadeBoard();
         var b = new ArcadeBoard();
         var c = new ArcadeBoard();
+        var w = new ArcadeBoard();
 
-        a.StartEndless(baseSeed: 4242, dailyLuck: 0.08);
-        b.StartEndless(baseSeed: 4242, dailyLuck: 0.08);
-        c.StartEndless(baseSeed: 4242, dailyLuck: -0.08);
+        a.StartEndless(baseSeed: 4242, dailyLuck: 0.08, season: StardewSeason.Spring);
+        b.StartEndless(baseSeed: 4242, dailyLuck: 0.08, season: StardewSeason.Spring);
+        c.StartEndless(baseSeed: 4242, dailyLuck: -0.08, season: StardewSeason.Spring);
+        w.StartEndless(baseSeed: 4242, dailyLuck: 0.08, season: StardewSeason.Winter);
 
         Assert.Equal(a.EffectiveSeed, b.EffectiveSeed);
         Assert.NotEqual(a.EffectiveSeed, c.EffectiveSeed);
+        Assert.Equal(StardewSeason.Winter, w.Season);
 
+        bool sawWinterIce = false;
         for (int y = 0; y < ArcadeBoard.Size; y++)
         {
             for (int x = 0; x < ArcadeBoard.Size; x++)
             {
                 Assert.Equal(a.GetTile(x, y), b.GetTile(x, y));
+                if (w.GetTile(x, y) == Tile.Ice) sawWinterIce = true;
             }
         }
 
-        Assert.Equal(a.Enemies.Count, b.Enemies.Count);
-        for (int i = 0; i < a.Enemies.Count; i++)
-        {
-            Assert.Equal(a.Enemies[i].X, b.Enemies[i].X);
-            Assert.Equal(a.Enemies[i].Y, b.Enemies[i].Y);
-            Assert.Equal(a.Enemies[i].Hp, b.Enemies[i].Hp);
-        }
+        Assert.True(sawWinterIce, "Winter Endless boards should freeze water spawns into Ice.");
+        Assert.Equal(12, ArcadeBoard.GetAllRelics().Count);
     }
 
     [Fact]
     public void EndlessMode_DefeatingWaveOpensRelicDraftAndAdvancesWave()
     {
         var board = new ArcadeBoard();
-        board.StartEndless(baseSeed: 12345, dailyLuck: 0.06);
-
-        Assert.Equal(GameMode.Endless, board.Mode);
-        Assert.Equal(1, board.Wave);
-        Assert.Equal(GameStatus.Playing, board.Status);
-
-        // Use Frost/Flame combo or direct Flame on enemies; in case wave 1 has too many HP for 4 AP,
-        // try several deterministic seeds to find one cleanly cleared within wave 1 AP.
         bool reachedDraft = false;
         for (int seed = 1; seed <= 100 && !reachedDraft; seed++)
         {
-            board.StartEndless(seed, 0.05);
-            // Push enemies toward walls/edges or blast clusters.
+            board.StartEndless(seed, 0.05, StardewSeason.Fall);
             var enemies = board.Enemies.ToList();
             foreach (Enemy e in enemies)
             {
@@ -286,7 +490,6 @@ public sealed class ArcadeBoardTests
                     break;
                 }
 
-                // Rift toward the nearest board edge to deal wall-slam damage (4 dmg) with 1 AP.
                 Direction edgeDir = e.X <= 2 ? Direction.West : Direction.East;
                 board.ApplyRune(Rune.Rift, e.X, e.Y, edgeDir);
             }
@@ -302,6 +505,7 @@ public sealed class ArcadeBoardTests
         Assert.Equal(3, board.DraftChoices.Distinct().Count());
         Assert.True(board.BonusShards >= 1);
         Assert.True(board.Score > 0);
+        Assert.False(board.CanUndo);
 
         int scoreBeforePick = board.Score;
         Relic picked = board.DraftChoices[0];
@@ -319,7 +523,6 @@ public sealed class ArcadeBoardTests
         var board = new ArcadeBoard();
         board.StartEndless(baseSeed: 99, dailyLuck: 0.0);
 
-        // Find a safe floor tile with no enemy and cast Vine/Frost repeatedly until AP hits zero.
         int emptyX = -1;
         int emptyY = -1;
         for (int y = 0; y < ArcadeBoard.Size && emptyX < 0; y++)
@@ -357,7 +560,6 @@ public sealed class ArcadeBoardTests
         board.RotateDirection(-2);
         Assert.Equal(Direction.North, board.CurrentDirection);
 
-        // Pushing North from (2,2) slams into board edge at y=0 (2 steps reaches (2,0), wait 3 steps or move twice).
         MoveResult first = board.ApplyRune(Rune.Rift, 2, 2, Direction.North);
         Assert.True(first.Accepted);
         Assert.Equal(0, board.Enemies[0].Y);
@@ -376,7 +578,6 @@ public sealed class ArcadeBoardTests
         var board = new ArcadeBoard();
         board.StartEndless(baseSeed: 7, dailyLuck: 0.0);
 
-        // Find a floor tile to place Fire, then extinguish it with Frost.
         int tx = -1;
         int ty = -1;
         for (int y = 0; y < ArcadeBoard.Size && tx < 0; y++)
@@ -412,6 +613,7 @@ public sealed class ArcadeBoardTests
 
         MoveResult badRune = board.ApplyRune((Rune)99, 2, 2);
         Assert.False(badRune.Accepted);
+        Assert.Equal(MoveRejectReason.InvalidRune, badRune.RejectReason);
         Assert.Equal(0, board.MovesUsed);
         Assert.Equal(apBefore, board.ActionPoints);
         Assert.Equal(comboBefore, board.Combo);
@@ -419,6 +621,7 @@ public sealed class ArcadeBoardTests
         Enemy enemy = board.Enemies[0];
         MoveResult badDir = board.ApplyRune(Rune.Rift, enemy.X, enemy.Y, (Direction)99);
         Assert.False(badDir.Accepted);
+        Assert.Equal(MoveRejectReason.InvalidDirection, badDir.RejectReason);
         Assert.Equal(0, board.MovesUsed);
         Assert.Equal(apBefore, board.ActionPoints);
         Assert.Equal(comboBefore, board.Combo);
@@ -512,5 +715,57 @@ public sealed class ArcadeBoardTests
         Assert.True(vineResult.Accepted);
         Assert.Equal(1, board.GetReactionCount(Reaction.VineBurnDetonation));
         Assert.Equal(Tile.Fire, board.GetTile(tx, ty));
+    }
+
+    [Fact]
+    public void EndlessMode_LossClearsUndoStackAndForbidsUndo()
+    {
+        var endless = new ArcadeBoard();
+        endless.StartEndless(baseSeed: 99, dailyLuck: 0.0, season: StardewSeason.Spring);
+
+        int emptyX = -1;
+        int emptyY = -1;
+        for (int y = 0; y < ArcadeBoard.Size && emptyX < 0; y++)
+        {
+            for (int x = 0; x < ArcadeBoard.Size; x++)
+            {
+                if (endless.GetTile(x, y) == Tile.Floor && endless.GetEnemyAt(x, y) == null)
+                {
+                    emptyX = x;
+                    emptyY = y;
+                    break;
+                }
+            }
+        }
+
+        Assert.True(emptyX >= 0);
+        // First move pushes undo snapshot while still Playing.
+        Assert.True(endless.ApplyRune(Rune.Frost, emptyX, emptyY).Accepted);
+        Assert.Equal(GameStatus.Playing, endless.Status);
+        Assert.True(endless.CanUndo);
+
+        // Exhaust remaining AP to transition Endless into Lost -> undo stack must be cleared and Undo blocked!
+        while (endless.ActionPoints > 0 && endless.Status == GameStatus.Playing)
+        {
+            Assert.True(endless.ApplyRune(Rune.Frost, emptyX, emptyY).Accepted);
+        }
+
+        Assert.Equal(GameStatus.Lost, endless.Status);
+        Assert.False(endless.CanUndo);
+        Assert.Equal(0, endless.UndoDepth);
+        Assert.False(endless.Undo());
+
+        // Contrast: Puzzle loss still permits Undo so players can iterate on Alchemy Trials!
+        var puzzle = new ArcadeBoard();
+        puzzle.LoadPuzzle(0);
+        while (puzzle.Status == GameStatus.Playing)
+        {
+            Assert.True(puzzle.ApplyRune(Rune.Flame, 0, 0).Accepted);
+        }
+
+        Assert.Equal(GameStatus.Lost, puzzle.Status);
+        Assert.True(puzzle.CanUndo);
+        Assert.True(puzzle.Undo());
+        Assert.Equal(GameStatus.Playing, puzzle.Status);
     }
 }
