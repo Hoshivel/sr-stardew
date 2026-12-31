@@ -33,6 +33,8 @@ public enum Tile
     Fire = 7,
     Steam = 8,
     Chasm = 9,
+    HighGround = 10,
+    ShadowZone = 11,
 }
 
 public enum Reaction
@@ -59,6 +61,9 @@ public enum GameStatus
     Draft = 3,
 }
 
+/// <summary>
+/// Twelve Saloon Arcade and Expedition relics (values 0..5 preserve v0.1.0 compatibility; 6..11 added in v1.0.0).
+/// </summary>
 public enum Relic
 {
     WildfireBoost = 0,
@@ -67,6 +72,12 @@ public enum Relic
     DeepKnockback = 3,
     LuckyStar = 4,
     BonusShard = 5,
+    GusSpiceFlask = 6,
+    ThornguardBrooch = 7,
+    HighlandCompass = 8,
+    ShadowVeilCloak = 9,
+    PhoenixFeather = 10,
+    PrismaticShard = 11,
 }
 
 public enum DailyLuckTier
@@ -80,6 +91,7 @@ public enum DailyLuckTier
 public sealed class Enemy
 {
     public int Id { get; set; }
+    public EnemyArchetype Archetype { get; set; } = EnemyArchetype.ShadowBrute;
     public string Name { get; set; } = "Enemy";
     public int X { get; set; }
     public int Y { get; set; }
@@ -96,6 +108,7 @@ public sealed class Enemy
     public Enemy Clone() => new()
     {
         Id = Id,
+        Archetype = Archetype,
         Name = Name,
         X = X,
         Y = Y,
@@ -117,13 +130,27 @@ public sealed record ReactionEvent(
     int Damage,
     int BonusScore);
 
+public enum MoveRejectReason
+{
+    None = 0,
+    NotPlaying = 1,
+    InvalidRune = 2,
+    InvalidDirection = 3,
+    OutOfBounds = 4,
+    RuneNotAvailable = 5,
+    NoActionPoints = 6,
+    WallBlocked = 7,
+    RiftNeedsEnemy = 8,
+}
+
 public sealed record MoveResult(
     bool Accepted,
     string Message,
     IReadOnlyList<ReactionEvent> Reactions,
     int ScoreGained,
     int EnemiesDefeated,
-    GameStatus Status);
+    GameStatus Status,
+    MoveRejectReason RejectReason = MoveRejectReason.None);
 
 public sealed record PuzzleInfo(
     int Index,
@@ -136,12 +163,14 @@ public sealed record PuzzleInfo(
 
 /// <summary>
 /// Standalone, deterministic 6x6 elemental chain board ("Shattered Astrolabe").
+/// Powers Mode 2 (8 Par-scored Elemental Alchemy Trials with Undo/Reset) and Mode 3 (Endless Saloon Arcade).
 /// Contains zero game-engine dependencies and is shared between unit tests and the SMAPI mod.
 /// </summary>
 public sealed class ArcadeBoard
 {
     public const int Size = 6;
-    public const int PuzzleCount = 6;
+    public const int PuzzleCount = 8;
+    public const int MaxPuzzleStars = PuzzleCount * 3;
     public const int BaseEndlessActionPoints = 4;
     public const int BaseKnockbackDistance = 2;
     public const int FrostFreezeThreshold = 2;
@@ -173,17 +202,44 @@ public sealed class ArcadeBoard
         Relic.DeepKnockback,
         Relic.LuckyStar,
         Relic.BonusShard,
+        Relic.GusSpiceFlask,
+        Relic.ThornguardBrooch,
+        Relic.HighlandCompass,
+        Relic.ShadowVeilCloak,
+        Relic.PhoenixFeather,
+        Relic.PrismaticShard,
     };
 
     private static readonly PuzzleInfo[] PuzzleCatalog =
     {
-        new(0, "wildfire", "puzzle.0.name", ParMoves: 1, MaxMoves: 2, Reaction.WildfireSpread, new[] { Rune.Flame }),
-        new(1, "vine_detonate", "puzzle.1.name", ParMoves: 2, MaxMoves: 3, Reaction.VineBurnDetonation, new[] { Rune.Vine, Rune.Flame }),
-        new(2, "frost_shatter", "puzzle.2.name", ParMoves: 2, MaxMoves: 3, Reaction.FrostFreezeShatter, new[] { Rune.Frost }),
-        new(3, "steam_cloud", "puzzle.3.name", ParMoves: 1, MaxMoves: 2, Reaction.SteamCloud, new[] { Rune.Flame }),
-        new(4, "rift_chasm", "puzzle.4.name", ParMoves: 1, MaxMoves: 2, Reaction.RiftChasmKill, new[] { Rune.Rift }),
-        new(5, "rift_wall_slam", "puzzle.5.name", ParMoves: 2, MaxMoves: 3, Reaction.RiftWallSlam, new[] { Rune.Wall, Rune.Rift }),
+        new(0, "wildfire",            "puzzle.0.name", ParMoves: 1, MaxMoves: 2, Reaction.WildfireSpread,     new[] { Rune.Flame }),
+        new(1, "vine_detonate",       "puzzle.1.name", ParMoves: 2, MaxMoves: 3, Reaction.VineBurnDetonation, new[] { Rune.Vine, Rune.Flame }),
+        new(2, "frost_shatter",       "puzzle.2.name", ParMoves: 2, MaxMoves: 3, Reaction.FrostFreezeShatter, new[] { Rune.Frost }),
+        new(3, "steam_cloud",         "puzzle.3.name", ParMoves: 1, MaxMoves: 2, Reaction.SteamCloud,         new[] { Rune.Flame }),
+        new(4, "rift_chasm",          "puzzle.4.name", ParMoves: 1, MaxMoves: 2, Reaction.RiftChasmKill,      new[] { Rune.Rift }),
+        new(5, "rift_wall_slam",      "puzzle.5.name", ParMoves: 2, MaxMoves: 3, Reaction.RiftWallSlam,       new[] { Rune.Wall, Rune.Rift }),
+        new(6, "chain_conflagration", "puzzle.6.name", ParMoves: 2, MaxMoves: 3, Reaction.VineBurnDetonation, new[] { Rune.Vine, Rune.Flame }),
+        new(7, "starlight_finale",    "puzzle.7.name", ParMoves: 3, MaxMoves: 4, Reaction.FrostFreezeShatter, new[] { Rune.Wall, Rune.Frost, Rune.Rift }),
     };
+
+    private sealed class BoardSnapshot
+    {
+        public Tile[,] Tiles { get; } = new Tile[Size, Size];
+        public List<Enemy> Enemies { get; } = new();
+        public List<ReactionEvent> EventLog { get; } = new();
+        public Dictionary<Reaction, int> ReactionCounts { get; } = new();
+        public GameStatus Status { get; set; }
+        public Rune SelectedRune { get; set; }
+        public Direction CurrentDirection { get; set; }
+        public int MovesUsed { get; set; }
+        public int ActionPoints { get; set; }
+        public int Score { get; set; }
+        public int Combo { get; set; }
+        public int MaxCombo { get; set; }
+        public int BonusShards { get; set; }
+        public int LastStarsEarned { get; set; }
+        public bool FirstCastUsedThisWave { get; set; }
+    }
 
     private readonly Tile[,] _tiles = new Tile[Size, Size];
     private readonly List<Enemy> _enemies = new();
@@ -192,12 +248,15 @@ public sealed class ArcadeBoard
     private readonly Dictionary<Relic, int> _relics = new();
     private readonly List<Relic> _draftChoices = new();
     private readonly int[] _puzzleStars = new int[PuzzleCount];
+    private readonly Stack<BoardSnapshot> _undoStack = new();
 
     private Random _rng = new(1);
     private int _nextEnemyId = 1;
+    private bool _firstCastUsedThisWave;
 
     public GameMode Mode { get; private set; } = GameMode.Puzzle;
     public GameStatus Status { get; private set; } = GameStatus.Playing;
+    public StardewSeason Season { get; private set; } = StardewSeason.Spring;
     public Rune SelectedRune { get; set; } = Rune.Flame;
     public Direction CurrentDirection { get; set; } = Direction.East;
 
@@ -220,6 +279,9 @@ public sealed class ArcadeBoard
     public int ScoreMultiplierPercent { get; private set; }
     public int LastStarsEarned { get; private set; }
 
+    public bool CanUndo => _undoStack.Count > 0 && Status != GameStatus.Draft && !(Mode == GameMode.Endless && Status == GameStatus.Lost);
+    public int UndoDepth => _undoStack.Count;
+
     public IReadOnlyList<Enemy> Enemies => _enemies;
     public IReadOnlyList<ReactionEvent> EventLog => _eventLog;
     public IReadOnlyList<Relic> DraftChoices => _draftChoices;
@@ -235,6 +297,7 @@ public sealed class ArcadeBoard
     public int SwiftActionStacks => GetRelicCount(Relic.SwiftAction);
     public int DeepKnockbackStacks => GetRelicCount(Relic.DeepKnockback);
     public int LuckyStarStacks => GetRelicCount(Relic.LuckyStar);
+    public int PrismaticShardStacks => GetRelicCount(Relic.PrismaticShard);
 
     public PuzzleInfo CurrentPuzzleInfo => PuzzleCatalog[CurrentPuzzleIndex];
 
@@ -244,6 +307,7 @@ public sealed class ArcadeBoard
     }
 
     public static IReadOnlyList<PuzzleInfo> GetPuzzleCatalog() => PuzzleCatalog;
+    public static IReadOnlyList<Relic> GetAllRelics() => AllRelics;
 
     public static PuzzleInfo GetPuzzleInfo(int index)
     {
@@ -372,8 +436,8 @@ public sealed class ArcadeBoard
     }
 
     /// <summary>
-    /// Loads one of the six handcrafted 1-2 move puzzles. Daily luck never alters puzzle layouts
-    /// so every puzzle remains strictly solvable under all conditions.
+    /// Loads one of the eight handcrafted Par-scored Elemental Alchemy Trials.
+    /// Daily luck and seasons never alter Trial layouts so every Trial remains strictly deterministic and cheese-free.
     /// </summary>
     public void LoadPuzzle(int puzzleIndex)
     {
@@ -403,45 +467,63 @@ public sealed class ArcadeBoard
 
         switch (puzzleIndex)
         {
-            case 0: // WildfireSpread (1 move): Flame at (1,2) spreads across grass to defeat enemy at (4,3).
+            case 0: // WildfireSpread (Par 1): Flame at (1,2) spreads across grass to defeat enemy at (4,3).
                 SetTile(1, 2, Tile.Grass);
                 SetTile(2, 2, Tile.Grass);
                 SetTile(3, 2, Tile.Grass);
                 SetTile(3, 3, Tile.Grass);
                 SetTile(4, 3, Tile.Grass);
-                AddEnemy("Bramble Slime", 4, 3, 3);
+                AddEnemy("Briar Crow", EnemyArchetype.BriarCrow, 4, 3, 3);
                 break;
 
-            case 1: // VineBurnDetonation (2 moves): Vine at (2,2) binds cluster, Flame at (2,2) detonates AoE.
-                AddEnemy("Ash Imp", 2, 2, 5);
-                AddEnemy("Cinder Moth", 3, 2, 4);
-                AddEnemy("Root Sprite", 2, 3, 4);
+            case 1: // VineBurnDetonation (Par 2): Vine at (2,2) binds cluster, Flame at (2,2) detonates 3x3 AoE.
+                AddEnemy("Magma Sprite", EnemyArchetype.MagmaSprite, 2, 2, 5);
+                AddEnemy("Briar Crow", EnemyArchetype.BriarCrow, 3, 2, 4);
+                AddEnemy("Frost Slime", EnemyArchetype.FrostSlime, 2, 3, 4);
                 break;
 
-            case 2: // FrostFreezeShatter (2 moves): Frost at (2,2) freezes (and turns water to ice), second Frost shatters.
+            case 2: // FrostFreezeShatter (Par 2): Frost at (2,2) freezes enemy and adjacent water, second Frost shatters.
                 SetTile(1, 2, Tile.Water);
                 SetTile(3, 2, Tile.Water);
-                AddEnemy("Ember Golem", 2, 2, 6);
+                AddEnemy("Magma Sprite", EnemyArchetype.MagmaSprite, 2, 2, 6);
                 break;
 
-            case 3: // SteamCloud (1 move): Flame at (2,2) vaporizes connected water/ice into damaging steam cloud.
+            case 3: // SteamCloud (Par 1): Flame at (2,2) vaporizes connected water/ice into damaging steam cloud.
                 SetTile(1, 2, Tile.Ice);
                 SetTile(2, 2, Tile.Water);
                 SetTile(3, 2, Tile.Water);
                 SetTile(2, 3, Tile.Water);
                 SetTile(3, 3, Tile.Water);
-                AddEnemy("Tide Wisp", 2, 2, 3);
-                AddEnemy("Reed Crab", 3, 2, 2);
+                AddEnemy("Frost Slime", EnemyArchetype.FrostSlime, 2, 2, 3);
+                AddEnemy("Frost Slime", EnemyArchetype.FrostSlime, 3, 2, 2);
                 break;
 
-            case 4: // RiftChasmKill (1 move): Rift East at (2,2) knocks high-HP brute into chasm at (4,2).
+            case 4: // RiftChasmKill (Par 1): Rift East at (2,2) knocks high-HP brute into chasm at (4,2).
                 SetTile(4, 2, Tile.Chasm);
                 SetTile(5, 2, Tile.Chasm);
-                AddEnemy("Stone Brute", 2, 2, 8);
+                AddEnemy("Shadow Brute", EnemyArchetype.ShadowBrute, 2, 2, 8);
                 break;
 
-            case 5: // RiftWallSlam (2 moves): Wall at (4,2), then Rift East at (2,2) slams enemy into wall.
-                AddEnemy("Iron Hound", 2, 2, 4);
+            case 5: // RiftWallSlam (Par 2): Wall at (4,2), then Rift East at (2,2) slams enemy into wall.
+                AddEnemy("Shadow Brute", EnemyArchetype.ShadowBrute, 2, 2, 4);
+                break;
+
+            case 6: // Chain Conflagration (Par 2): Vine at (2,2) bridges to grass strip (1,1)-(4,1) and binds (2,3); Flame at (2,2) detonates (2,3)&(3,3) and chains wildfire to (4,1).
+                SetTile(1, 1, Tile.Grass);
+                SetTile(2, 1, Tile.Grass);
+                SetTile(3, 1, Tile.Grass);
+                SetTile(4, 1, Tile.Grass);
+                AddEnemy("Briar Crow", EnemyArchetype.BriarCrow, 4, 1, 3);
+                AddEnemy("Magma Sprite", EnemyArchetype.MagmaSprite, 2, 3, 5);
+                AddEnemy("Frost Slime", EnemyArchetype.FrostSlime, 3, 3, 4);
+                break;
+
+            case 7: // Starlight Grand Finale (Par 3): Frost+Frost shatters Void Serpent (2,2) HP 6; Rift East drops Shadow Brute (3,4) HP 9 into Chasm (5,4).
+                SetTile(2, 1, Tile.Water);
+                SetTile(1, 2, Tile.Water);
+                SetTile(5, 4, Tile.Chasm);
+                AddEnemy("Void Serpent", EnemyArchetype.VoidSerpent, 2, 2, 6);
+                AddEnemy("Shadow Brute", EnemyArchetype.ShadowBrute, 3, 4, 9);
                 break;
         }
     }
@@ -454,17 +536,34 @@ public sealed class ArcadeBoard
         }
         else
         {
-            StartEndless(BaseSeed, DailyLuck);
+            StartEndless(BaseSeed, DailyLuck, Season);
         }
     }
 
     /// <summary>
-    /// Starts a deterministic Endless Saloon Arcade run seeded by <paramref name="baseSeed"/> and Stardew <paramref name="dailyLuck"/>.
+    /// Reverts the last accepted rune move during Trials or an active Endless wave.
     /// </summary>
-    public void StartEndless(int baseSeed, double dailyLuck = 0.0)
+    public bool Undo()
+    {
+        if (!CanUndo)
+        {
+            return false;
+        }
+
+        BoardSnapshot snap = _undoStack.Pop();
+        RestoreSnapshot(snap);
+        return true;
+    }
+
+    /// <summary>
+    /// Starts a deterministic Endless Saloon Arcade run seeded by <paramref name="baseSeed"/>,
+    /// Stardew <paramref name="dailyLuck"/>, and <paramref name="season"/>.
+    /// </summary>
+    public void StartEndless(int baseSeed, double dailyLuck = 0.0, StardewSeason season = StardewSeason.Spring)
     {
         ClearBoardState();
         Mode = GameMode.Endless;
+        Season = Enum.IsDefined(typeof(StardewSeason), season) ? season : StardewSeason.Spring;
         BaseSeed = baseSeed;
         DailyLuck = ClampDailyLuck(dailyLuck);
         EffectiveSeed = ComputeEffectiveSeed(baseSeed, DailyLuck);
@@ -475,7 +574,7 @@ public sealed class ArcadeBoard
         Combo = 0;
         MaxCombo = 0;
         BonusShards = 0;
-        ScoreMultiplierPercent = 0;
+        ScoreMultiplierPercent = StardewModifiers.GetSeasonEffect(Season).ScoreBonusPercent;
         LastStarsEarned = 0;
         MaxActionPoints = BaseEndlessActionPoints;
         ActionPoints = MaxActionPoints;
@@ -499,32 +598,32 @@ public sealed class ArcadeBoard
     {
         if (Status != GameStatus.Playing)
         {
-            return Rejected($"Cannot cast while game status is {Status}.");
+            return Rejected(MoveRejectReason.NotPlaying, $"Cannot cast while game status is {Status}.");
         }
 
         if (!Enum.IsDefined(typeof(Rune), rune))
         {
-            return Rejected($"Unknown rune value: {rune}.");
+            return Rejected(MoveRejectReason.InvalidRune, $"Unknown rune value: {rune}.");
         }
 
         if (rune == Rune.Rift && !Enum.IsDefined(typeof(Direction), direction))
         {
-            return Rejected($"Unknown direction value: {direction}.");
+            return Rejected(MoveRejectReason.InvalidDirection, $"Unknown direction value: {direction}.");
         }
 
         if (!IsInBounds(x, y))
         {
-            return Rejected("Target tile is out of bounds.");
+            return Rejected(MoveRejectReason.OutOfBounds, "Target tile is out of bounds.");
         }
 
         if (Mode == GameMode.Puzzle && !PuzzleCatalog[CurrentPuzzleIndex].StartingHand.Contains(rune))
         {
-            return Rejected($"Rune {rune} is not available in this puzzle.");
+            return Rejected(MoveRejectReason.RuneNotAvailable, $"Rune {rune} is not available in this puzzle.");
         }
 
         if (ActionPoints <= 0)
         {
-            return Rejected("No action points remaining.");
+            return Rejected(MoveRejectReason.NoActionPoints, "No action points remaining.");
         }
 
         // Validate target tile before consuming a move or AP.
@@ -533,16 +632,19 @@ public sealed class ArcadeBoard
         {
             if (targetTile == Tile.Wall || targetTile == Tile.Chasm || GetEnemyAt(x, y) != null)
             {
-                return Rejected("Cannot raise a wall on an occupied wall, chasm, or enemy tile.");
+                return Rejected(MoveRejectReason.WallBlocked, "Cannot raise a wall on an occupied wall, chasm, or enemy tile.");
             }
         }
         else if (rune == Rune.Rift)
         {
             if (GetEnemyAt(x, y) == null)
             {
-                return Rejected("Rift requires an enemy on the target tile.");
+                return Rejected(MoveRejectReason.RiftNeedsEnemy, "Rift requires an enemy on the target tile.");
             }
         }
+
+        // Capture snapshot for deterministic Undo before mutating board state.
+        _undoStack.Push(CaptureSnapshot());
 
         SelectedRune = rune;
         if (Enum.IsDefined(typeof(Direction), direction))
@@ -574,6 +676,8 @@ public sealed class ArcadeBoard
                 ResolveRift(x, y, direction, moveReactions);
                 break;
         }
+
+        _firstCastUsedThisWave = true;
 
         int defeated = Math.Max(0, aliveBefore - AliveEnemyCount);
 
@@ -621,8 +725,8 @@ public sealed class ArcadeBoard
                 Score += ApplyScoreMultiplier(waveBonus);
                 BonusShards += 1;
 
-                // Daily luck gently increases bonus shard drop chance without unbalancing base play.
-                double shardChance = Math.Clamp(0.35 + DailyLuck * 3.0, 0.05, 0.65);
+                // Daily luck and Saloon Lucky Coin gently increase bonus shard drop chance.
+                double shardChance = Math.Clamp(0.35 + DailyLuck * 3.0 + GetRelicCount(Relic.BonusShard) * 0.05, 0.05, 0.75);
                 if (_rng.NextDouble() < shardChance)
                 {
                     BonusShards += 1;
@@ -635,6 +739,10 @@ public sealed class ArcadeBoard
         else if (ActionPoints <= 0)
         {
             Status = GameStatus.Lost;
+            if (Mode == GameMode.Endless)
+            {
+                _undoStack.Clear();
+            }
         }
 
         string message = moveReactions.Count > 0
@@ -675,13 +783,22 @@ public sealed class ArcadeBoard
                 Score += ApplyScoreMultiplier(100);
                 BonusShards += 3;
                 break;
+            case Relic.PrismaticShard:
+                ScoreMultiplierPercent += 25;
+                BonusShards += 2;
+                break;
+            case Relic.PhoenixFeather:
+                Score += ApplyScoreMultiplier(60);
+                break;
         }
 
         _draftChoices.Clear();
+        _undoStack.Clear();
         Wave++;
         MaxActionPoints = BaseEndlessActionPoints + SwiftActionStacks;
         ActionPoints = MaxActionPoints;
         MovesUsed = 0;
+        _firstCastUsedThisWave = false;
         Status = GameStatus.Playing;
         GenerateEndlessWave(Wave);
         return true;
@@ -716,6 +833,98 @@ public sealed class ArcadeBoard
         }
     }
 
+    private int GetSeasonalFlameBonus() =>
+        Mode == GameMode.Endless ? StardewModifiers.GetSeasonEffect(Season).FlameBonusDamage : 0;
+
+    private int GetSeasonalFrostBonus() =>
+        Mode == GameMode.Endless ? StardewModifiers.GetSeasonEffect(Season).FrostBonusDamage : 0;
+
+    private int GetSeasonalVineBonus() =>
+        Mode == GameMode.Endless ? StardewModifiers.GetSeasonEffect(Season).VinePoisonBonusDamage : 0;
+
+    private int GetSpiceFirstCastBonus() =>
+        Mode == GameMode.Endless && !_firstCastUsedThisWave ? GetRelicCount(Relic.GusSpiceFlask) : 0;
+
+    private int GetPrismaticReactionBonus() =>
+        Mode == GameMode.Endless ? PrismaticShardStacks * 3 : 0;
+
+    private BoardSnapshot CaptureSnapshot()
+    {
+        var snap = new BoardSnapshot
+        {
+            Status = Status,
+            SelectedRune = SelectedRune,
+            CurrentDirection = CurrentDirection,
+            MovesUsed = MovesUsed,
+            ActionPoints = ActionPoints,
+            Score = Score,
+            Combo = Combo,
+            MaxCombo = MaxCombo,
+            BonusShards = BonusShards,
+            LastStarsEarned = LastStarsEarned,
+            FirstCastUsedThisWave = _firstCastUsedThisWave,
+        };
+
+        for (int y = 0; y < Size; y++)
+        {
+            for (int x = 0; x < Size; x++)
+            {
+                snap.Tiles[x, y] = _tiles[x, y];
+            }
+        }
+
+        for (int i = 0; i < _enemies.Count; i++)
+        {
+            snap.Enemies.Add(_enemies[i].Clone());
+        }
+
+        snap.EventLog.AddRange(_eventLog);
+        foreach (KeyValuePair<Reaction, int> kv in _reactionCounts)
+        {
+            snap.ReactionCounts[kv.Key] = kv.Value;
+        }
+
+        return snap;
+    }
+
+    private void RestoreSnapshot(BoardSnapshot snap)
+    {
+        for (int y = 0; y < Size; y++)
+        {
+            for (int x = 0; x < Size; x++)
+            {
+                _tiles[x, y] = snap.Tiles[x, y];
+            }
+        }
+
+        _enemies.Clear();
+        for (int i = 0; i < snap.Enemies.Count; i++)
+        {
+            _enemies.Add(snap.Enemies[i].Clone());
+        }
+
+        _eventLog.Clear();
+        _eventLog.AddRange(snap.EventLog);
+
+        _reactionCounts.Clear();
+        foreach (KeyValuePair<Reaction, int> kv in snap.ReactionCounts)
+        {
+            _reactionCounts[kv.Key] = kv.Value;
+        }
+
+        Status = snap.Status;
+        SelectedRune = snap.SelectedRune;
+        CurrentDirection = snap.CurrentDirection;
+        MovesUsed = snap.MovesUsed;
+        ActionPoints = snap.ActionPoints;
+        Score = snap.Score;
+        Combo = snap.Combo;
+        MaxCombo = snap.MaxCombo;
+        BonusShards = snap.BonusShards;
+        LastStarsEarned = snap.LastStarsEarned;
+        _firstCastUsedThisWave = snap.FirstCastUsedThisWave;
+    }
+
     private void ClearBoardState()
     {
         for (int y = 0; y < Size; y++)
@@ -731,7 +940,9 @@ public sealed class ArcadeBoard
         _reactionCounts.Clear();
         _relics.Clear();
         _draftChoices.Clear();
+        _undoStack.Clear();
         _nextEnemyId = 1;
+        _firstCastUsedThisWave = false;
     }
 
     private void SetTile(int x, int y, Tile tile)
@@ -742,11 +953,12 @@ public sealed class ArcadeBoard
         }
     }
 
-    private Enemy AddEnemy(string name, int x, int y, int hp)
+    private Enemy AddEnemy(string name, EnemyArchetype archetype, int x, int y, int hp)
     {
         var enemy = new Enemy
         {
             Id = _nextEnemyId++,
+            Archetype = archetype,
             Name = name,
             X = x,
             Y = y,
@@ -757,8 +969,8 @@ public sealed class ArcadeBoard
         return enemy;
     }
 
-    private MoveResult Rejected(string message) =>
-        new(false, message, Array.Empty<ReactionEvent>(), 0, 0, Status);
+    private MoveResult Rejected(MoveRejectReason reason, string message) =>
+        new(false, message, Array.Empty<ReactionEvent>(), 0, 0, Status, reason);
 
     private int ApplyScoreMultiplier(int baseScore)
     {
@@ -774,11 +986,12 @@ public sealed class ArcadeBoard
     {
         Tile tile = _tiles[x, y];
         Enemy? target = GetEnemyAt(x, y);
+        int extraFlame = WildfireBoostStacks + GetSeasonalFlameBonus() + GetSpiceFirstCastBonus();
 
         // Flame meeting Water or Ice vaporizes connected tiles into a SteamCloud.
         if (tile == Tile.Water || tile == Tile.Ice)
         {
-            TriggerSteamCloud(x, y, new[] { Tile.Water, Tile.Ice }, 3 + WildfireBoostStacks, reactions);
+            TriggerSteamCloud(x, y, new[] { Tile.Water, Tile.Ice }, 3 + extraFlame + GetPrismaticReactionBonus(), reactions);
             return;
         }
 
@@ -796,7 +1009,7 @@ public sealed class ArcadeBoard
             return;
         }
 
-        // Standard Flame impact on Floor/Fire/Steam/Chasm.
+        // Standard Flame impact on Floor/Fire/Steam/Chasm/HighGround.
         if (tile == Tile.Floor)
         {
             _tiles[x, y] = Tile.Fire;
@@ -809,7 +1022,7 @@ public sealed class ArcadeBoard
                 target.Frozen = false;
                 target.FrostStacks = 0;
                 _tiles[x, y] = Tile.Steam;
-                int dmg = DealDamage(target, 3 + WildfireBoostStacks);
+                int dmg = DealDamage(target, 3 + extraFlame + GetPrismaticReactionBonus());
                 reactions.Add(new ReactionEvent(
                     Reaction.SteamCloud,
                     x,
@@ -821,14 +1034,15 @@ public sealed class ArcadeBoard
             else
             {
                 target.Burning = true;
-                DealDamage(target, 2 + WildfireBoostStacks);
+                int direct = 2 + extraFlame + (tile == Tile.HighGround ? GetRelicCount(Relic.HighlandCompass) * 2 : 0);
+                DealDamage(target, direct);
             }
         }
     }
 
     private void TriggerVineBurnDetonation(int x, int y, List<ReactionEvent> reactions)
     {
-        int detonateDmg = 4 + WildfireBoostStacks * 2;
+        int detonateDmg = 4 + WildfireBoostStacks * 2 + GetSeasonalFlameBonus() + GetRelicCount(Relic.ThornguardBrooch) + GetPrismaticReactionBonus();
         // Downgrade to plain Fire so subsequent Flame casts cannot re-farm VineBurnDetonation.
         _tiles[x, y] = Tile.Fire;
         int totalDmg = 0;
@@ -859,12 +1073,12 @@ public sealed class ArcadeBoard
             totalDmg,
             55));
 
-        // If neighboring Grass is attached, continue spreading wildfire outward.
+        // If neighboring Grass or Vine is attached, continue spreading wildfire outward.
         for (int d = 0; d < CardinalDirs.Length; d++)
         {
             int nx = x + CardinalDirs[d].Dx;
             int ny = y + CardinalDirs[d].Dy;
-            if (IsInBounds(nx, ny) && _tiles[nx, ny] == Tile.Grass)
+            if (IsInBounds(nx, ny) && (_tiles[nx, ny] == Tile.Grass || _tiles[nx, ny] == Tile.Vine))
             {
                 TriggerWildfireSpread(nx, ny, reactions);
             }
@@ -880,7 +1094,7 @@ public sealed class ArcadeBoard
 
         int burnedTiles = 0;
         int totalDamage = 0;
-        int spreadDamage = 3 + WildfireBoostStacks * 2;
+        int spreadDamage = 3 + WildfireBoostStacks * 2 + GetSeasonalFlameBonus() + GetPrismaticReactionBonus();
         const int maxTiles = 16;
 
         while (queue.Count > 0 && burnedTiles < maxTiles)
@@ -942,11 +1156,12 @@ public sealed class ArcadeBoard
     private void ResolveFrost(int x, int y, List<ReactionEvent> reactions)
     {
         Tile tile = _tiles[x, y];
+        int extraFrost = PermafrostStacks + GetSeasonalFrostBonus() + GetSpiceFirstCastBonus();
 
         // Frost hitting Fire creates a SteamCloud reaction.
         if (tile == Tile.Fire || tile == Tile.BurningVine)
         {
-            TriggerSteamCloud(x, y, new[] { Tile.Fire, Tile.BurningVine }, 3 + PermafrostStacks, reactions);
+            TriggerSteamCloud(x, y, new[] { Tile.Fire, Tile.BurningVine }, 3 + extraFrost + GetPrismaticReactionBonus(), reactions);
             return;
         }
 
@@ -965,7 +1180,7 @@ public sealed class ArcadeBoard
 
         if (target.Frozen)
         {
-            int shatterDamage = 1 + 4 + PermafrostStacks * 2;
+            int shatterDamage = 1 + 4 + PermafrostStacks * 2 + GetSeasonalFrostBonus() + GetPrismaticReactionBonus();
             target.Frozen = false;
             target.FrostStacks = 0;
             int dealt = DealDamage(target, shatterDamage);
@@ -981,7 +1196,7 @@ public sealed class ArcadeBoard
 
         target.Burning = false;
         target.FrostStacks += 2;
-        DealDamage(target, 1);
+        DealDamage(target, 1 + GetSeasonalFrostBonus());
 
         if (target.IsAlive && target.FrostStacks >= FrostFreezeThreshold)
         {
@@ -1071,6 +1286,8 @@ public sealed class ArcadeBoard
         }
 
         bool castOntoFire = _tiles[x, y] == Tile.Fire || _tiles[x, y] == Tile.BurningVine;
+        int vineDmg = 1 + GetSeasonalVineBonus() + (Mode == GameMode.Endless ? GetRelicCount(Relic.ThornguardBrooch) : 0);
+
         foreach ((int ax, int ay) in affected)
         {
             Tile t = _tiles[ax, ay];
@@ -1083,7 +1300,7 @@ public sealed class ArcadeBoard
             if (e != null)
             {
                 e.VineBound = true;
-                DealDamage(e, 1);
+                DealDamage(e, vineDmg);
             }
         }
 
@@ -1104,6 +1321,7 @@ public sealed class ArcadeBoard
 
         (int dx, int dy) = GetDirectionVector(direction);
         int pushDistance = BaseKnockbackDistance + DeepKnockbackStacks;
+        int stunBonus = enemy.Stunned && Mode == GameMode.Endless ? GetRelicCount(Relic.ShadowVeilCloak) * 2 : 0;
 
         for (int step = 0; step < pushDistance; step++)
         {
@@ -1113,7 +1331,7 @@ public sealed class ArcadeBoard
             // Pushing into the board edge triggers a RiftWallSlam.
             if (!IsInBounds(nx, ny))
             {
-                int slamDamage = 1 + 3 + DeepKnockbackStacks;
+                int slamDamage = 1 + 3 + DeepKnockbackStacks + stunBonus + GetPrismaticReactionBonus();
                 enemy.Stunned = true;
                 int dealt = DealDamage(enemy, slamDamage);
                 reactions.Add(new ReactionEvent(
@@ -1148,7 +1366,7 @@ public sealed class ArcadeBoard
             // Pushing into a Wall triggers a RiftWallSlam.
             if (nextTile == Tile.Wall)
             {
-                int slamDamage = 1 + 3 + DeepKnockbackStacks;
+                int slamDamage = 1 + 3 + DeepKnockbackStacks + stunBonus + GetPrismaticReactionBonus();
                 enemy.Stunned = true;
                 int dealt = DealDamage(enemy, slamDamage);
                 reactions.Add(new ReactionEvent(
@@ -1165,7 +1383,7 @@ public sealed class ArcadeBoard
             Enemy? blocker = GetEnemyAt(nx, ny);
             if (blocker != null)
             {
-                int slamDamage = 1 + 3 + DeepKnockbackStacks;
+                int slamDamage = 1 + 3 + DeepKnockbackStacks + stunBonus + GetPrismaticReactionBonus();
                 enemy.Stunned = true;
                 blocker.Stunned = true;
                 int dealt = DealDamage(enemy, slamDamage) + DealDamage(blocker, 2);
@@ -1184,7 +1402,7 @@ public sealed class ArcadeBoard
         }
 
         // Standard knockback impact if no obstacle stopped the target.
-        DealDamage(enemy, 1);
+        DealDamage(enemy, 1 + stunBonus);
     }
 
     private static int DealDamage(Enemy enemy, int amount)
@@ -1211,14 +1429,26 @@ public sealed class ArcadeBoard
 
         _enemies.Clear();
 
-        // Seed terrain features deterministically while keeping ample maneuverable floor tiles.
-        PlaceRandomTiles(Tile.Grass, 5 + _rng.Next(0, 3));
-        PlaceRandomTiles(Tile.Water, 3 + _rng.Next(0, 2));
+        // Seed terrain features deterministically with subtle Stardew seasonal flavor.
+        int extraGrass = Season == StardewSeason.Spring ? 2 : 0;
+        PlaceRandomTiles(Tile.Grass, 5 + extraGrass + _rng.Next(0, 3));
+        PlaceRandomTiles(Season == StardewSeason.Winter ? Tile.Ice : Tile.Water, 3 + _rng.Next(0, 2));
         PlaceRandomTiles(Tile.Wall, 2 + _rng.Next(0, 2));
-        PlaceRandomTiles(Tile.Chasm, 1 + _rng.Next(0, 2));
+        PlaceRandomTiles(Tile.Chasm, 1 + (Season == StardewSeason.Fall ? 1 : 0) + _rng.Next(0, 2));
+        if (Season == StardewSeason.Fall)
+        {
+            PlaceRandomTiles(Tile.HighGround, 2);
+        }
 
         int enemyCount = Math.Min(2 + wave / 2, 6);
-        string[] names = { "Bramble Slime", "Ash Imp", "Tide Wisp", "Iron Hound", "Cinder Moth", "Stone Brute" };
+        (string Name, EnemyArchetype Arch)[] roster =
+        {
+            ("Shadow Brute", EnemyArchetype.ShadowBrute),
+            ("Frost Slime", EnemyArchetype.FrostSlime),
+            ("Briar Crow", EnemyArchetype.BriarCrow),
+            ("Magma Sprite", EnemyArchetype.MagmaSprite),
+            ("Void Serpent", EnemyArchetype.VoidSerpent),
+        };
 
         int spawned = 0;
         int guard = 0;
@@ -1234,7 +1464,8 @@ public sealed class ArcadeBoard
             }
 
             int hp = 3 + wave + (spawned % 2);
-            AddEnemy(names[(wave + spawned) % names.Length], x, y, hp);
+            (string name, EnemyArchetype arch) = roster[(wave + spawned) % roster.Length];
+            AddEnemy(name, arch, x, y, hp);
             spawned++;
         }
 
@@ -1245,7 +1476,8 @@ public sealed class ArcadeBoard
             {
                 if (_tiles[x, y] != Tile.Wall && _tiles[x, y] != Tile.Chasm && GetEnemyAt(x, y) == null)
                 {
-                    AddEnemy(names[(wave + spawned) % names.Length], x, y, 3 + wave);
+                    (string name, EnemyArchetype arch) = roster[(wave + spawned) % roster.Length];
+                    AddEnemy(name, arch, x, y, 3 + wave);
                     spawned++;
                 }
             }
@@ -1274,7 +1506,7 @@ public sealed class ArcadeBoard
         _draftChoices.Clear();
         var pool = new List<Relic>(AllRelics);
 
-        // Gently boost weight of LuckyStar / BonusShard on positive daily luck days.
+        // Gently boost weight of LuckyStar / BonusShard / PrismaticShard on positive daily luck days.
         double luckBias = Math.Clamp(DailyLuck * 4.0, -0.3, 0.5);
 
         while (_draftChoices.Count < 3 && pool.Count > 0)
@@ -1283,7 +1515,9 @@ public sealed class ArcadeBoard
             var weights = new double[pool.Count];
             for (int i = 0; i < pool.Count; i++)
             {
-                bool isRareUtility = pool[i] == Relic.LuckyStar || pool[i] == Relic.BonusShard;
+                bool isRareUtility = pool[i] == Relic.LuckyStar
+                    || pool[i] == Relic.BonusShard
+                    || pool[i] == Relic.PrismaticShard;
                 double w = isRareUtility ? Math.Max(0.25, 1.0 + luckBias) : 1.0;
                 weights[i] = w;
                 totalWeight += w;

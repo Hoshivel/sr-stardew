@@ -58,8 +58,8 @@ jobs:
           set -euo pipefail
           NOTES="Source-only release bundle for \`Hoshivel/sr-stardew\` (${TAG}).
 
-          - \`SrStardew.Core\` (.NET 8, net6.0-compatible, zero dependencies) built and unit-tested cleanly.
-          - \`mod/SrStardew\` SMAPI 4.x / Stardew Valley 1.6 source verified structurally (manifest, 4-locale i18n parity, PNG integrity, URL allowlist, boundary scan).
+          - \`SrStardew.Core\` (.NET 8 tested, net6.0-compatible, zero dependencies, 0 warnings) built and unit-tested cleanly (including 5-Hero Expedition and 8-Trial exhaustive DFS zero-cheese proof).
+          - \`mod/SrStardew\` SMAPI 4.x / Stardew Valley 1.6 source verified structurally (manifest v1.0.0, 4-locale i18n key/token/ASCII parity, 3 deterministic PNG assets, net6.0 Core API check, URL allowlist, boundary scan, deterministic double-build ZIP).
           - **Important:** The attached archive is **source-only** and does **not** include copyrighted Stardew Valley or SMAPI binaries. Compiling \`SrStardew.dll\` requires a local Stardew Valley 1.6 + SMAPI 4.x installation:
 
           \`\`\`sh
