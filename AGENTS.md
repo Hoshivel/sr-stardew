@@ -1,6 +1,17 @@
+<!-- hoshivel:agent-rules v1 -> https://github.com/Hoshivel/workspace -->
+
 # AGENTS.md — sr-stardew
 
+> 共通流程以 [workspace](https://github.com/Hoshivel/workspace) 的 `AGENTS.md`
+> 為準；本檔只列本倉庫規則。外部貢獻者不需要 workspace，可略過 §0。
+
 本倉庫為公開專案（Apache-2.0），提供 **Stardew Valley 1.6 / SMAPI 4.x** 的「酒館第三台街機：碎界星盤」（`Hoshivel.SrStardew` v1.0.0）。
+
+## 0. 開工前
+
+1. 把 [workspace](https://github.com/Hoshivel/workspace) clone 到本倉庫的相鄰目錄，
+   先讀其中的 `focus.md` 與 `AGENTS.md`；取不到就停止並說明。
+2. 待辦與日誌寫在那個倉庫，不得在本倉庫另建副本。
 
 ## 1. 目錄結構
 

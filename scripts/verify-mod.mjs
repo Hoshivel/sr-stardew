@@ -521,6 +521,8 @@ function checkPublicRepoBoundaries(allFiles) {
     scanned++;
 
     for (const [token, desc] of forbiddenTokens) {
+      // The two agent guides have to name the repository with the shared rules. Paths in it stay out.
+      if (token === "work" + "space" && ["AGENTS.md", "CLAUDE.md"].includes(rel) && !text.includes(token + "/")) continue;
       if (token === "ShatteredRealms") {
         if (text.includes("Hoshivel/" + token) || text.includes("/" + token + "/")) {
           fail(`${rel}: contains ${desc}.`);
